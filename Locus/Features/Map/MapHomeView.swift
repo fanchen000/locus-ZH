@@ -196,7 +196,9 @@ struct MapHomeView: View {
                 }
                 .onChange(of: searchText) { _, value in
                     search.region = searchRegion
-                    search.query = value
+                    // Coordinates are not a POI search. In particular, MapKit
+                    // searches around the last location and can return wrong-country matches.
+                    search.query = Self.parseWGS84Coordinate(value) == nil ? value : ""
                 }
             if searchFocused || !searchText.isEmpty {
                 Button {
@@ -344,6 +346,24 @@ struct MapHomeView: View {
     private func searchTextDirectly() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
+        if let coordinate = Self.parseWGS84Coordinate(query) {
+            let title = String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude)
+            session.pin = coordinate
+            pinPlaceName = title
+            position = .region(MKCoordinateRegion(center: coordinate,
+                                                  latitudinalMeters: 1200,
+                                                  longitudinalMeters: 1200))
+            searchText = ""
+            search.query = ""
+            searchFocused = false
+            session.pushNamedRecent(name: title, coordinate: coordinate)
+            // A numeric coordinate is an explicit teleport destination. While
+            // already spoofing, change the active developer location directly.
+            if session.isSpoofing {
+                session.teleport(to: coordinate, pairing: pairing)
+            }
+            return
+        }
         Task {
             let request = MKLocalSearch.Request()
             request.naturalLanguageQuery = query
@@ -363,6 +383,17 @@ struct MapHomeView: View {
                 await MainActor.run { session.lastError = "没有找到匹配的地点。" }
             }
         }
+    }
+
+    private static func parseWGS84Coordinate(_ input: String) -> CLLocationCoordinate2D? {
+        let pieces = input.split(whereSeparator: { ",，;； \t\r\n".contains($0) })
+        guard pieces.count == 2,
+              let latitude = Double(pieces[0]),
+              let longitude = Double(pieces[1]),
+              latitude.isFinite, longitude.isFinite,
+              (-90.0...90.0).contains(latitude),
+              (-180.0...180.0).contains(longitude) else { return nil }
+        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
 
     private func select(completion: MKLocalSearchCompletion) {

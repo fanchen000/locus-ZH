@@ -1,7 +1,13 @@
-﻿name: Build unsigned IPA
+name: Build unsigned IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -39,11 +45,23 @@ jobs:
           cd build
           /usr/bin/zip -qry Locus-unsigned.ipa Payload
           /usr/bin/unzip -t Locus-unsigned.ipa
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          info = plistlib.loads(Path('Payload/Locus.app/Info.plist').read_bytes())
+          assert info['CFBundleIdentifier'] == 'com.chrismack.locus'
+          assert info['CFBundleShortVersionString'] == '1.1.1'
+          assert info['CFBundleVersion'] == '111'
+          assert Path('Payload/Locus.app/Locus').is_file()
+          print('LOCUS_COORDINATE_BUILD_VERIFIED')
+          PY
+          shasum -a 256 Locus-unsigned.ipa > ipa-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Locus-unsigned
           path: |
             build/Locus-unsigned.ipa
+            build/ipa-sha256.txt
             build/xcodebuild.log
           if-no-files-found: error
 
