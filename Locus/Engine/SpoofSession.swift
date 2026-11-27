@@ -96,6 +96,8 @@ final class SpoofSession: ObservableObject {
     private var healthTimer: Timer?
     private var joystickTimer: Timer?
     private var routeTask: Task<Void, Never>?
+    private var teleportTask: Task<Void, Never>?
+    private var teleportAttempt = UUID()
     private var activeRoute: [CLLocationCoordinate2D] = []
     private var routeGeneration = UUID()
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -125,7 +127,25 @@ final class SpoofSession: ObservableObject {
             return
         }
         pin = coordinate
-        apply(coordinate, pairing: pairing, markRecent: true)
+        teleportTask?.cancel()
+        teleportAttempt = UUID()
+        let attempt = teleportAttempt
+        if LocationEngine.isSessionActive {
+            apply(coordinate, pairing: pairing, markRecent: true)
+            return
+        }
+        isBusy = true
+        status = .connecting
+        teleportTask = Task { @MainActor [weak self] in
+            // Wait for live/cached/Bonjour ports before DVT creates a tunnel.
+            // A failed TCP probe remains advisory: native pairing is authoritative.
+            await DeveloperTunnelMonitor.shared.resolveBeforeConnecting()
+            guard let self, !Task.isCancelled, self.teleportAttempt == attempt else { return }
+            self.teleportTask = nil
+            self.isBusy = false
+            DeveloperTunnelMonitor.shared.prepareForSimulation()
+            self.apply(coordinate, pairing: pairing, markRecent: true)
+        }
     }
 
     var isMoving: Bool { routeActive || joystickActive }
@@ -138,6 +158,9 @@ final class SpoofSession: ObservableObject {
     /// First press while moving freezes at the current simulated coordinate.
     /// A later press clears the developer-location override and returns to GPS.
     func stop(pairing: PairingStore) {
+        teleportAttempt = UUID()
+        teleportTask?.cancel()
+        teleportTask = nil
         if isMoving {
             stopMovement()
             return

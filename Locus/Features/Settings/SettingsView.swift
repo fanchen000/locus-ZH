@@ -4,12 +4,15 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject private var pairing: PairingStore
     @EnvironmentObject private var session: SpoofSession
+    @EnvironmentObject private var tunnel: DeveloperTunnelMonitor
     @Environment(\.dismiss) private var dismiss
 
     @State private var showImporter = false
     @State private var showPairOnDevice = false
     @State private var showNameEasterEgg = false
     @State private var tunnelIP = TunnelConfig.targetIP
+    @State private var automaticPort = TunnelConfig.portOverride == nil
+    @State private var tunnelPortText = String(TunnelConfig.servicePort)
     @State private var localDevVPNInstalled = LocalDevVPN.isInstalled
     @Environment(\.scenePhase) private var scenePhase
 
@@ -22,6 +25,27 @@ struct SettingsView: View {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         return build.isEmpty ? short : "\(short) (\(build))"
+    }
+
+    private func saveTunnelEndpoint() {
+        let host = tunnelIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard TunnelConfig.isValidIPv4(host) else {
+            session.lastError = "请输入合法的 IPv4 回环地址，例如 10.7.0.1。"
+            return
+        }
+        let customPort: UInt16?
+        if automaticPort {
+            customPort = nil
+        } else {
+            guard let port = UInt16(tunnelPortText.trimmingCharacters(in: .whitespacesAndNewlines)), port > 0 else {
+                session.lastError = "Remote Pairing 端口必须在 1 到 65535 之间。"
+                return
+            }
+            customPort = port
+        }
+        TunnelConfig.setEndpoint(host, port: customPort)
+        tunnelPortText = String(TunnelConfig.servicePort)
+        tunnel.refresh(force: true)
     }
 
     var body: some View {
@@ -69,15 +93,23 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit {
-                            TunnelConfig.setTargetIP(tunnelIP)
+                            saveTunnelEndpoint()
                         }
+                    Toggle("自动发现 Remote Pairing 端口", isOn: $automaticPort)
+                    if !automaticPort {
+                        TextField("备用端口", text: $tunnelPortText)
+                            .keyboardType(.numberPad)
+                    }
+                    LabeledContent("当前端点", value: "\(TunnelConfig.targetIP):\(TunnelConfig.servicePort)")
+                    LabeledContent("TCP 回环检测", value: tunnel.statusLabel)
                     LabeledContent("Status") {
                         Text(LocalDevVPN.isConnected ? "Connected" : "Not connected")
                             .foregroundStyle(LocalDevVPN.isConnected ? LocusTheme.statusGood : LocusTheme.statusWarn)
                     }
                     Button("Save tunnel IP") {
-                        TunnelConfig.setTargetIP(tunnelIP)
+                        saveTunnelEndpoint()
                     }
+                    .disabled(session.isSpoofing)
                     Button {
                         if localDevVPNInstalled {
                             LocalDevVPN.openInstalled()
@@ -93,7 +125,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Tunnel")
                 } footer: {
-                    Text("Connect LocalDevVPN before teleporting. Default tunnel IP is 10.7.0.1. Start a spoof on Wi‑Fi first; it can keep working on cellular afterward.")
+                    Text("LocalDevVPN 必须先建立回环。自动模式先检查已知端口，再通过 Bonjour 探索当前 Remote Pairing 端口；5G 切换时重新检测。若系统未广播，可填写 SideStore 当次端口。TCP 检测通过之后，仍以原生 DVT 连接成功为准。")
                 }
 
                 Section("Privacy") {
@@ -130,7 +162,7 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") {
-                        TunnelConfig.setTargetIP(tunnelIP)
+                        saveTunnelEndpoint()
                         dismiss()
                     }
                 }

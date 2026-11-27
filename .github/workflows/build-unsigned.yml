@@ -50,8 +50,8 @@ jobs:
           from pathlib import Path
           info = plistlib.loads(Path('Payload/Locus.app/Info.plist').read_bytes())
           assert info['CFBundleIdentifier'] == 'com.chrismack.locus'
-          assert info['CFBundleShortVersionString'] == '1.1.1'
-          assert info['CFBundleVersion'] == '111'
+          assert info['CFBundleShortVersionString'] == '1.1.2'
+          assert info['CFBundleVersion'] == '112'
           assert Path('Payload/Locus.app/Locus').is_file()
           print('LOCUS_COORDINATE_BUILD_VERIFIED')
           PY
